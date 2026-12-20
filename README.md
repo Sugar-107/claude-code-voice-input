@@ -37,8 +37,9 @@ Handy 的快捷键实现来自同作者的 crate [`handy-keys`](https://crates.i
 | 验证项 | 结果 |
 |---|---|
 | 是否有 CUDA 依赖 | 安装包解包后只有 `ggml-cpu-*.dll`（10 个 CPU ISA 变体）+ `ggml-vulkan.dll` + `transcribe.dll`，**没有任何 cuda/cudnn/cublas 库** |
-| 默认模型（v2，推荐） | `Qwen3-ASR-0.6B-Q8_0.gguf`（850 MB，中英混合最准：GitHub / readme / skill / 全双工 都能写对），CPU ~5x 实时 |
+| 默认模型（v2，推荐） | `Qwen3-ASR-0.6B-Q8_0.gguf`（850 MB，中英混合均衡最优：GitHub / readme / skill / 全双工 都能写对），CPU ~5x 实时 |
 | 轻量模型 | `SenseVoiceSmall-Q8_0.gguf`（241 MB，CPU ~20x 实时；会把 GitHub 写成 get hub / get up，需配合 `custom_words`） |
+| 最准模型（慢 2~3x） | `Qwen3-ASR-1.7B-Q4_K_M.gguf`（1.3 GB，~2.5-3.5x 实时；`Cloud Code` 大小写也写对）；详见 [docs/model-evaluation.md](docs/model-evaluation.md) |
 | 转写速度（CPU 后端） | Qwen3-ASR-0.6B：17.5 s 音频 → 2.06 s（~8.5x）；30 s → 7.3 s（~4.2x）；8.4 s → 1.15 s（~7.3x）。SenseVoiceSmall：8.4 s → 0.41 s（~20x） |
 | 默认 `auto`（Vulkan 核显） | 同一段 8.4 s 音频要 2.1 s（~4x）——**核显反而更慢**，建议强制 `cpu` |
 | 中文准确度 | TTS 测试句「你好，这是一段中文语音输入测试，请帮我把刚才说的内容整理成一段话。」**逐字一致** |
@@ -48,7 +49,7 @@ Handy 的快捷键实现来自同作者的 crate [`handy-keys`](https://crates.i
 | 按键即录（always-on 麦克风） | `always_on_microphone=true` + `lazy_stream_close=true`：常驻麦克风流；按 `Alt+Shift` 后 `Recording request accepted in 50µs`，`TranscribeAction::start completed in 3.6ms`，`Microphone is receiving samples; recording is ready`（对比按需开麦的 0.7~1.4 s）；`extra_recording_buffer_ms=400` 补录松键后尾音 |
 | 真流式（边录边出字） | Handy 0.10.3 对 `supports_streaming=true` 的模型走 `Live streaming transcription started` + 400×120 实时字幕窗（`overlay_style=live`）；实测流式模型 `nemotron-3.5-asr-streaming-0.6b` 中文错误率 18.9%（把 GitHub 写成 GTAP），`Voxtral-Mini-4B-Realtime` CPU 上仅 0.6~1.2x 实时（跟不上）→ **中文场景不推荐流式模型**，用 Qwen3 + always-on |
 
-复现步骤见 [docs/verification.md](docs/verification.md)。
+复现步骤见 [docs/verification.md](docs/verification.md)；**完整模型测评与对比（8 个模型 × 真实中英混合录音的逐字结果、耗时、SHA256）见 [docs/model-evaluation.md](docs/model-evaluation.md)**。
 
 ## 4. 安装与配置
 
@@ -130,6 +131,8 @@ python -X utf8 scripts/download_model.py ^
 | `whisper-medium` / `whisper-small` | 469~504 MB | 慢 | — | — | — | 中文 13%~23% 错误率，不推荐 |
 
 > 注：Qwen3-ASR 0.6B 在 Handy 目录中 zh 误差 7.57%、en 4.23%，是 zh+en 组合里可落地的最优点；测试里「磁盘 → 地盘」是中文同音误写，「全双工」写成「全双公」是 Qwen3-0.6B 的小瑕疵（1.7B 写对了）。
+
+**中英混合专测（Cloud Code / streaming / 千问，用户原话 2 段）**：`Qwen3-ASR-1.7B` 与 `cohere-transcribe-2.0` 能写出 `Cloud Code` 的大小写；`Qwen3-ASR-0.6B` 内容对但输出小写 `cloud code`；`cohere-nano` / `Voxtral` 会把「千问」写成「签问」。完整逐字结果、耗时与复现命令见 **[docs/model-evaluation.md](docs/model-evaluation.md)**。
 
 换模型后把 `configure_portable.py --model-id ... --model-filename ...` 重跑一次（或直接在 Handy 的「模型」页点选）。
 
@@ -297,6 +300,7 @@ scripts/
   ui_test_target.py          最小 Tk 粘贴目标窗口，验证粘贴内容
 docs/
   verification.md            完整验证步骤与预期输出（可复现）
+  model-evaluation.md        语音模型测评与对比（真实录音逐字结果 / 耗时 / 选型速查 / SHA256）
 ```
 
 **不包含**：Handy 的源码/二进制/安装包、模型权重、任何个人路径/账号/密钥/录音。
