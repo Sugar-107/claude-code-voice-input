@@ -1,0 +1,21 @@
+# local outputs
+*.log
+*.wav
+*.pcm
+*.png
+ui-target-log.txt
+probe-out.txt
+probe-ready.txt
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# never commit binaries / models
+*.exe
+*.msi
+*.gguf
+*.dll
+*.zip
+*.7z
+*.tar.gz
