@@ -1,7 +1,7 @@
 # 复现验证步骤
 
 环境：Windows 11 x64、AMD Ryzen 7 250 + Radeon 780M 核显、无 NVIDIA / 无 CUDA、31 GB RAM。
-假设便携版目录为 `D:\voice-input\handy-portable`（下称 `<DIR>`），模型 `SenseVoiceSmall-Q8_0.gguf` 已放到 `<DIR>\Data\models\`。
+假设便携版目录为 `D:\voice-input\handy-portable`（下称 `<DIR>`），模型 `Qwen3-ASR-0.6B-Q8_0.gguf`（默认）与 `SenseVoiceSmall-Q8_0.gguf`（轻量）已放到 `<DIR>\Data\models\`。
 
 所有命令在普通用户 PowerShell 中执行；`python` 需 3.x。
 
@@ -36,7 +36,7 @@ transcribe-cpp compute devices:
 .\handy.exe --list-models
 ```
 
-`handy-computer/SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf` 前面应出现 `✓`。
+`handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf` 与 `handy-computer/SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf` 前面应出现 `✓`。
 
 ## 4. 无头转写（CPU 后端，中文）
 
@@ -47,6 +47,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gen_test_wav.ps1 `
   -Text "你好，这是一段中文语音输入测试，请帮我把刚才说的内容整理成一段话。" `
   -Voice "Microsoft Huihui Desktop"
 
+# 默认模型 Qwen3-ASR-0.6B
+.\handy.exe --transcribe-file D:\voice-input\test-zh.wav `
+  --model handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf --json
+# 轻量 SenceVoiceSmall 对照
 .\handy.exe --transcribe-file D:\voice-input\test-zh.wav `
   --model handy-computer/SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf --json
 ```
@@ -54,14 +58,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gen_test_wav.ps1 `
 本次实测（`transcribe_accelerator=cpu`）：
 
 ```json
+// Qwen3-ASR-0.6B Q8_0
+{"audio_secs":8.405,"best_ms":1151,"bound_backend":"CPU","load_ms":259,
+ "model":"handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf",
+ "rtf":7.30,"text":"你好，这是一段中文语音输入测试，请帮我把刚才说的内容整理成一段话。"}
+// SenseVoiceSmall Q8_0
 {"audio_secs":8.405,"best_ms":409,"bound_backend":"CPU","load_ms":88,
  "model":"handy-computer/SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf",
  "rtf":20.55,"text":"你好，这是一段中文语音输入测试，请帮我把刚才说的内容整理成一段话。"}
 ```
 
-日志会写 `sensevoice: using cpu backend (strict)`、`Loaded ... (requested Cpu, ... bound backend 'CPU', ...)`。
+英文测试句（`gen_test_wav.ps1 -Text "Hello, this is a test of voice input with Handy and Claude Code." -Voice "Microsoft Zira Desktop"`）Qwen3-ASR-0.6B 输出 `Hello, this is a test of voice input with Handy and Claude Code.`（4.65 s 音频 0.765 s，6.1x）。
 
-对照：`auto` 会走 `bound_backend: "Vulkan0"` 且 `best_ms` 约 2117。
+日志会写 `qwen3_asr: using cpu backend (strict)` / `sensevoice: using cpu backend (strict)`、`Loaded ... (requested Cpu, ... bound backend 'CPU', ...)`。
+
+对照：`auto` 会走 `bound_backend: "Vulkan0"` 且 `best_ms` 约 2117（SenseVoiceSmall）。
 
 ## 5. 全局快捷键注册
 
@@ -85,10 +96,11 @@ handy-keys shortcuts initialized
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\probe_terminal.ps1 -OutFile D:\voice-input\probe-out.txt
    ```
-3. 按 `Alt+Shift` 开始录音 → **等 2 秒**让麦克风流就绪 → 播放 WAV 2~3 遍 → 再按 `Alt+Shift` 停止。
+3. 按 `Alt+Shift` 开始录音（`always_on_microphone=true` 时无需等待；未开时等 2 秒让麦克风流就绪）→ 播放 WAV 2~3 遍 → 再按 `Alt+Shift` 停止。
    （模拟按键可用 `user32.keybd_event`：Alt down → Shift down → Shift up → Alt up，Shift 按住约 120 ms。）
 4. 检查：
-   - `logs/handy.log`：`Recording stopped and samples retrieved ... sample count: N`（N > 0）
+   - `logs/handy.log`：`Microphone mode - always_on: true` → `Recording request accepted in ~50µs` → `TranscribeAction::start completed in ~4ms`（常驻麦克风生效）
+   - `Recording stopped and samples retrieved ... sample count: N`（N > 0）
    - `Transcription completed in ... for ...s of audio`
    - `Integrity levels: foreground Level(8192), Handy Some(8192)`（两者同级，不 Blocked）
    - `Using paste method: CtrlV` → `Text pasted successfully in ~228ms`
@@ -116,3 +128,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check_integrity.ps1 
 ```
 
 期望 `No Low Mandatory Level label found`。若为 `Low`：见 README §5.4，换目录。
+
+## 9. 实时（流式）能力实测
+
+流式模型在 `logs/handy.log` 会出现：
+
+```
+Live preview: model '.../nemotron-3.5-asr-streaming-0.6b-Q4_K_M.gguf' arch='parakeet' ... supports_streaming=true
+Live streaming transcription started (model '...', backend 'CPU')
+overlay 'streaming': set_size=... (400x120 实时字幕窗)
+```
+
+但实测中文错误率高（见 README §4.2 对比表），当前推荐用非流式的 Qwen3-ASR-0.6B。非流式模型走的是：
+`Live long-form chunking started (model '...')` → 停止后 `Decoded long-form chunk 1 (Xs of audio) in Ys`。

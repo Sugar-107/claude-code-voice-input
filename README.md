@@ -37,13 +37,16 @@ Handy 的快捷键实现来自同作者的 crate [`handy-keys`](https://crates.i
 | 验证项 | 结果 |
 |---|---|
 | 是否有 CUDA 依赖 | 安装包解包后只有 `ggml-cpu-*.dll`（10 个 CPU ISA 变体）+ `ggml-vulkan.dll` + `transcribe.dll`，**没有任何 cuda/cudnn/cublas 库** |
-| 模型 | `SenseVoiceSmall-Q8_0.gguf`（241 MB，支持中文/英文/日韩/粤语），SHA256 校验一致 |
-| 转写速度（CPU 后端） | 中文 8.4 s 音频 → 0.41 s（**~20x 实时**）；英文 4.65 s → 0.24 s（~19x）；28 s 长音频 → 1.57 s（~18x） |
+| 默认模型（v2，推荐） | `Qwen3-ASR-0.6B-Q8_0.gguf`（850 MB，中英混合最准：GitHub / readme / skill / 全双工 都能写对），CPU ~5x 实时 |
+| 轻量模型 | `SenseVoiceSmall-Q8_0.gguf`（241 MB，CPU ~20x 实时；会把 GitHub 写成 get hub / get up，需配合 `custom_words`） |
+| 转写速度（CPU 后端） | Qwen3-ASR-0.6B：17.5 s 音频 → 2.06 s（~8.5x）；30 s → 7.3 s（~4.2x）；8.4 s → 1.15 s（~7.3x）。SenseVoiceSmall：8.4 s → 0.41 s（~20x） |
 | 默认 `auto`（Vulkan 核显） | 同一段 8.4 s 音频要 2.1 s（~4x）——**核显反而更慢**，建议强制 `cpu` |
-| 中文准确度 | TTS 测试句「你好，这是一段中文语音输入测试，请帮我把刚才的内容整理成一段话。」**逐字一致** |
+| 中文准确度 | TTS 测试句「你好，这是一段中文语音输入测试，请帮我把刚才说的内容整理成一段话。」**逐字一致** |
 | 全局快捷键 | `alt+shift` 注册成功：`Registered handy-keys shortcut: transcribe -> Hotkey { modifiers: Modifiers(SHIFT_LEFT \| OPT_LEFT \| SHIFT_RIGHT \| OPT_RIGHT), key: None }` |
 | 粘贴链路 | 扬声器播放语音 → 机身麦克风拾音 → Handy 录音 → CPU 转写 → Ctrl+V；日志 `Text pasted successfully in 228ms`，新开的中文控制台窗口逐字符回读到了粘贴的中文 |
 | 开机自启 + 隐藏托盘 | `autostart_enabled=true` 后 Handy 自己写入 `HKCU\...\Run`；`start_hidden=true` 后主窗口 `visible=False`，仅托盘驻留 |
+| 按键即录（always-on 麦克风） | `always_on_microphone=true` + `lazy_stream_close=true`：常驻麦克风流；按 `Alt+Shift` 后 `Recording request accepted in 50µs`，`TranscribeAction::start completed in 3.6ms`，`Microphone is receiving samples; recording is ready`（对比按需开麦的 0.7~1.4 s）；`extra_recording_buffer_ms=400` 补录松键后尾音 |
+| 真流式（边录边出字） | Handy 0.10.3 对 `supports_streaming=true` 的模型走 `Live streaming transcription started` + 400×120 实时字幕窗（`overlay_style=live`）；实测流式模型 `nemotron-3.5-asr-streaming-0.6b` 中文错误率 18.9%（把 GitHub 写成 GTAP），`Voxtral-Mini-4B-Realtime` CPU 上仅 0.6~1.2x 实时（跟不上）→ **中文场景不推荐流式模型**，用 Qwen3 + always-on |
 
 复现步骤见 [docs/verification.md](docs/verification.md)。
 
@@ -88,7 +91,19 @@ winget install cjpais.Handy
 
 ### 4.2 下载模型
 
-`huggingface.co` 在部分网络不可达；`hf-mirror.com` 可用。模型目录来自 Handy 内置的 `catalog.json`（`handy-computer/*-gguf`）。以 SenseVoiceSmall Q8_0 为例（241 MB）：
+`huggingface.co` 在部分网络不可达；`hf-mirror.com` 可用（偶发 HEAD 502，`download_model.py` 会自动改用 Range GET 探测长度）。模型目录来自 Handy 内置的 `catalog.json`（`handy-computer/*-gguf`）。
+
+**推荐默认：Qwen3-ASR-0.6B Q8_0（850 MB，中英混合最准，CPU ~5-8x 实时）**
+
+```bash
+python -X utf8 scripts/download_model.py ^
+  --url https://hf-mirror.com/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/e4e16599b900eb0cb36e524514756bb92eb092b7/Qwen3-ASR-0.6B-Q8_0.gguf ^
+  --out D:/voice-input/handy-portable/Data/models/Qwen3-ASR-0.6B-Q8_0.gguf ^
+  --sha256 f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8 ^
+  --threads 16
+```
+
+**轻量：SenseVoiceSmall Q8_0（241 MB，CPU ~20x 实时，但中英混输易错）**
 
 ```bash
 python -X utf8 scripts/download_model.py ^
@@ -98,17 +113,23 @@ python -X utf8 scripts/download_model.py ^
   --threads 16
 ```
 
-脚本做 16 线程 Range 分段下载 + 全文件 SHA256 校验；不放心的也可以直接在 Handy 的「模型」页点下载（它会自己走 HuggingFace 镜像回退 `blob.handy.computer`）。
+脚本做 16 线程 Range 分段下载 + 全文件 SHA256 校验；也可以直接在 Handy 的「模型」页点下载（它会自己走 HuggingFace 镜像回退 `blob.handy.computer`）。
 
-其他可选模型（Handy 目录里的准确度/说明）：
+**用你真实录音做的模型对比（30.4 s / 29.3 s / 3.8 s / 8.5 s / 2.3 s 共 5 段，同一台机器 CPU）**
 
-| 模型 id（`--list-models` 里可复制） | 参数 | 中文说明 | 选型建议 |
-|---|---|---|---|
-| `.../SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf` | 234M | 10.12% 错误率，任何机器秒出结果 | **CPU 首选**，本仓库默认 |
-| `.../Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf` | 782M | 7.57%，「Best for Chinese, Cantonese」 | 想要中文更准时可换（850 MB，CPU 也能跑） |
-| `.../Fun-ASR-MLT-Nano-2512-gguf/...-Q8_0.gguf` | 830M | 7.33% | 备选 |
-| `.../whisper-medium-gguf/whisper-medium-Q8_0.gguf` | 764M | 13.13%，「may run a bit slow」 | 不推荐，CPU 慢 |
-| `whisper-small` / `whisper-base` 等 | 小 | 23% / 36% | 中文准确度太差，不推荐 |
+| 模型（`--list-models` 可复制） | 大小 | CPU 实时倍率 | 「GitHub」 | 「全双工」 | 「skill」 | 总评 |
+|---|---|---|---|---|---|---|
+| **`Qwen3-ASR-0.6B` Q8_0** | 850 MB | 4.2~8.5x | ✅ GitHub（5/5） | ✅ 全双工 | ✅ skill（30s 段） | **推荐**：中英混合最稳，耗时约 30 s 音频 6~8 s |
+| `cohere-transcribe-2.0` Q4_K_M | 1.4 GB | 4.5~7.5x | ✅ GitHub | ❌ 全双公 | ✅ Skill | 中文略逊（转路/全双公），英文很强 |
+| `Qwen3-ASR-1.7B` Q4_K_M | 1.3 GB | 1.6~3.5x | ✅ GitHub | ✅ 全双工 | ❌ SQL | 最准但 CPU 慢一倍，30 s 要 8~10 s |
+| `SenseVoiceSmall` Q8_0 | 241 MB | 10~14x | ❌ get up / get hub（0/5） | ❌ 全双攻 | ✅ skill | 最快，但中英术语明显不行 |
+| `Fun-ASR-MLT-Nano-2512` Q8_0 | 891 MB | 2.7~4.3x | ❌ get up / get hub | ❌ 双工？ | ✅ skill | 不推荐（比 Qwen3 慢且不准） |
+| `cohere-transcribe-2.0-nano` Q8_0 | 528 MB | 9.5~10.7x | ✅ GitHub | ❌ 全双弓 | ✅ Skill | 快且准，但把「转录」写成「转落」 |
+| `nemotron-3.5-asr-streaming-0.6b` Q4_K_M | 496 MB | 9~13x | ❌ GTAP / GTHP | ❌ 语言/转写模型 | ❌ Redme/SQ | **真流式**，但中文错误率 18.9%，不推荐 |
+| `Voxtral-Mini-4B-Realtime` Q4_K_M | 2.8 GB | 0.6~1.2x | ✅ GitHub | ✅ 全双工 | ✅ Skill | **真流式**，但 CPU 上比实时还慢（30 s 要 27 s） |
+| `whisper-medium` / `whisper-small` | 469~504 MB | 慢 | — | — | — | 中文 13%~23% 错误率，不推荐 |
+
+> 注：Qwen3-ASR 0.6B 在 Handy 目录中 zh 误差 7.57%、en 4.23%，是 zh+en 组合里可落地的最优点；测试里「磁盘 → 地盘」是中文同音误写，「全双工」写成「全双公」是 Qwen3-0.6B 的小瑕疵（1.7B 写对了）。
 
 换模型后把 `configure_portable.py --model-id ... --model-filename ...` 重跑一次（或直接在 Handy 的「模型」页点选）。
 
@@ -125,12 +146,17 @@ python -X utf8 scripts/configure_portable.py --portable-dir D:/voice-input/handy
 | `bindings.transcribe.current_binding` | `alt+shift` | 转写快捷键（见 §5.1 为什么不是「空格+V」） |
 | `bindings.cancel.current_binding` | `escape` | 取消录音 |
 | `transcribe_accelerator` | `cpu` | 强制 CPU，实测比 Vulkan 核显快 5 倍 |
-| `selected_model` | `handy-computer/SenseVoiceSmall-gguf/SenseVoiceSmall-Q8_0.gguf` | 见 `handy --list-models` |
+| `selected_model` | `handy-computer/Qwen3-ASR-0.6B-gguf/Qwen3-ASR-0.6B-Q8_0.gguf` | 见 `handy --list-models` |
 | `selected_language` / `chinese_script` | `zh` / `simplified` | 中文简体 |
 | `paste_method` / `auto_submit` | `ctrl_v` / `false` | 自动 Ctrl+V 粘贴，但不自动回车 |
 | `autostart_enabled` | `true` | 开机自启 |
 | `start_hidden` / `show_tray_icon` | `true` / `true` | 启动隐藏主窗口到托盘 |
 | `shortcut_activation` / `hold_threshold_ms` | `hold_or_toggle` / `300` | 按一下锁定，再按一下停止 |
+| `always_on_microphone` / `lazy_stream_close` | `true` / `true` | **常驻麦克风流**：按键即录（3.6 ms），不再有 0.7~1.4 s 开流延迟 |
+| `extra_recording_buffer_ms` | `400` | 松键后多录 400 ms，避免尾音被切 |
+| `model_unload_timeout` | `never` | 模型常驻内存（0.3 s 加载 + 避免卸载后重新加载） |
+| `overlay_style` | `live` | 实时字幕窗（仅在流式模型时显示 400×120 文字窗，非流式模型显示紧凑录音条） |
+| `custom_words` | `GitHub, Claude Code, readme, skill, CLI` | 词汇提示，帮助中英混输 |
 
 ### 4.4 启动
 
@@ -144,12 +170,11 @@ D:\voice-input\handy-portable\handy.exe
 ### 4.5 在 Claude Code CLI 里使用
 
 1. 鼠标点击 IDEA / Windows Terminal 里的 Claude Code CLI 提示框（让它成为前台窗口）
-2. 按一下 **`Alt+Shift`** 开始录音（托盘 / 悬浮条会出现录音状态）
-3. **等 1~1.5 秒**再说话（WASAPI 麦克风流首次打开需要 0.7~1.4 s，见 §5.2）
-4. 说完再按一下 **`Alt+Shift`** 停止
-5. 约 0.5 秒后文字自动粘贴进提示框；**不会自动发送**，你检查后按 Enter
+2. 按一下 **`Alt+Shift`** 开始录音（托盘 / 悬浮条会立即进入录音状态；已开 always-on 麦克风，**无需等待**，直接说）
+3. 说完再按一下 **`Alt+Shift`** 停止
+4. 约 0.5~7 秒后（取决于模型/时长）文字自动粘贴进提示框；**不会自动发送**，你检查后按 Enter
 
-取消录音按 `Esc`。
+取消录音按 `Esc`。未开 always-on 麦克风时，第 2 步后需等 1~1.5 秒再说话（见 §5.2 / §5.3.2）。
 
 ---
 
@@ -180,9 +205,9 @@ Handy 设置界面里的快捷键录制器会**禁止**把「空格」录成修�
 
 实测发现「按住说话」**不可靠**：WASAPI 麦克风流首次就绪要 **0.7~1.4 s**（冷启动更久），远大于 300 ms 阈值，按住 1 秒会被判成 tap，松开后录音反而还在锁着。所以统一使用：
 
-> **按一下开始 → 等 1~1.5 秒 → 说话 → 再按一下结束**
+> **按一下开始 → 说话 → 再按一下结束**
 
-日志里会明确写：`Tap (125ms) for 'transcribe': recording locked on until the next press`。
+打开 `always_on_microphone` 后这个延迟已经消除：按键 → `Recording request accepted in 50µs` → `start completed in 3.6ms` → `Microphone is receiving samples; recording is ready`，不用再等 1~1.5 秒。日志里会明确写：`Tap (125ms) for 'transcribe': recording locked on until the next press`。
 
 ### 5.3 CPU 后端比核显 Vulkan 快 5 倍
 
@@ -194,6 +219,31 @@ Handy 设置界面里的快捷键录制器会**禁止**把「空格」录成修�
 | `auto`（默认，会选 Vulkan） | Vulkan0 (AMD Radeon 780M) | 2.11 s（4.0x） |
 
 AMD 核显共享内存走 Vulkan 不仅慢还多 1.2 s 模型加载。**没 NVIDIA 的机器直接设 `cpu`**。
+
+### 5.3.1 实时字幕（真流式）为什么在中文场景不推荐
+
+Handy 0.10.3 已经有**真流式**能力：模型 `supports_streaming=true` 时，`start_stream()` 会启动 `Live streaming transcription started`，并通过 `emit_stream_text(committed, tentative)` 把实时文本推到 `overlay_style=live` 的 400×120 字幕窗（`RecordingOverlay.tsx` 的 `.committed` / `.tentative` 两段）。实测了目录里全部流式模型：
+
+| 流式模型 | 中文错误率（Handy 目录） | CPU 实测 | 结论 |
+|---|---|---|---|
+| `nemotron-3.5-asr-streaming-0.6b` | 18.87% | 9~13x 实时，30 s 音频 2.2~2.3 s | 真流式但中文差：GitHub→GTAP / GTHP，转录→转入 / 转落，readme→Redme，skill→SQ |
+| `Voxtral-Mini-4B-Realtime-2602` | 10.41% | 0.6~1.2x 实时（30 s 音频要 25.7~27.5 s） | 真流式但 CPU 上比实时还慢，不可用 |
+| `parakeet-unified-en-0.6b` / `moonshine-streaming-*` / `nemotron-speech-streaming-en-0.6b` | 仅英文 | — | 不支持中文 |
+
+非流式模型里中文最好的是 Qwen3-ASR-0.6B / 1.7B、cohere-transcribe-2.0，它们不支持 streaming（Handy 对非流式模型走 `LiveDecode::Chunked`：边录边按停顿切块解码，但**不会**把中间块发给 overlay 显示）。所以当前最优解是 **Qwen3-ASR-0.6B + always-on 麦克风**：按下即录、松手后 0.6~7 s 出最终文本并粘贴；要看到实时字幕目前只能牺牲准确度换 nemotron 流式模型。
+
+### 5.3.2 按键漏语音的修复：`always_on_microphone`
+
+`always_on_microphone=true` + `lazy_stream_close=true` 后，Handy 启动时就打开麦克风流并保持；Alt+Shift 按下时不再走 0.7~1.4 s 的 WASAPI 开流，日志：
+
+```
+Microphone mode - always_on: true
+Recording request accepted in 50.2µs; waiting for first microphone samples
+TranscribeAction::start completed in 3.5681ms
+Microphone is receiving samples; recording is ready
+```
+
+配合 `extra_recording_buffer_ms=400`（松键后多录 400 ms）和 `model_unload_timeout=never`（模型常驻），"按完键能立刻开始 / 不漏字"的三件套。注意 always-on 会让系统托盘常驻麦克风占用图标（属正常）。
 
 ### 5.4 Windows `Low Mandatory Level` 完整性标签坑（最隐蔽）
 
@@ -223,9 +273,12 @@ icacls D:\path\to\handy.exe | findstr /i "Mandatory"
 - **IDEA 终端里 Ctrl+Space 是代码补全**：Handy 默认快捷键就是 `ctrl+space`，会和 IDE 冲突，改成 `alt+shift` 后正常。
 - **转写完按回车有风险**：保持 `auto_submit=false`，由你在粘贴后确认发送。
 - **通知弹窗抢焦点**：转写完成到粘贴之间（约 0.2~0.5 s）如果有系统通知/别的窗口抢走前台焦点，Ctrl+V 会贴到别处。重新聚焦 Claude Code 输入框再按一次快捷键即可；粘贴后先看一眼再回车。
+- **`custom_words` 词汇提示**：把常说的中英术语加进 `custom_words`（Qwen3-ASR / Whisper 等模型生效，见 Handy 0.10.0 release notes）；实测对 GitHub / readme / skill / 全双工 有正向帮助。
+- **`--transcribe-file` 的 WAV 格式**：Handy `--transcribe-file` 只接受 16 kHz / mono / 16-bit PCM WAV，其它格式会直接拒绝。
+- **Qwen3-ASR 的速度提示**：Qwen3-ASR-0.6B 在 CPU 上约 5~8x 实时（30 s 音频 6~8 s 出文本），比 SenseVoiceSmall 的 20x 慢；对「准确度优先」（GitHub/readme/skill 等中英术语）值得。若只要最短等待，可切回 SenseVoiceSmall（`--model-id ... --model-filename ...`）并加 `custom_words`。
 - **管理员终端**：不要用管理员身份运行终端（或者把 Handy 也以管理员运行），否则提示 `PasteBlockedElevated`。
 - **不要挂在带 `Low` 标签的沙箱目录**：见 §5.4。
-- **模型文件必须叫 catalog 里的文件名**：放在 `Data/models/<filename>` 下，`update_download_status` 按 filename 识别已下载（`SenseVoiceSmall-Q8_0.gguf` 等）。
+- **模型文件必须叫 catalog 里的文件名**：放在 `Data/models/<filename>` 下，`update_download_status` 按 filename 识别已下载（`Qwen3-ASR-0.6B-Q8_0.gguf` 等）。
 
 ---
 
@@ -237,7 +290,7 @@ SKILL.md                     Claude Code Skill：让 agent 按固定流程帮你
 LICENSE                      MIT
 scripts/
   download_model.py          多线程 Range 下载 + SHA256 校验（模型/大文件）
-  configure_portable.py      给 Handy 便携版写推荐配置（快捷键/CPU/模型/自启/隐藏托盘）
+  configure_portable.py      给 Handy 便携版写推荐配置（快捷键/CPU/Qwen3-ASR 模型/always-on 麦克风/自启/隐藏托盘/custom_words）
   check_integrity.ps1        检查目录/文件的 Windows 完整性标签（Low Mandatory Level 排查）
   gen_test_wav.ps1           用 Windows SAPI 生成 16 kHz mono 16-bit 测试 WAV
   probe_terminal.ps1         终端式探针：逐字符回读，验证粘贴是否真的进了控制台
