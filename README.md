@@ -1,6 +1,8 @@
 # claude-code-voice-input
 
-在 **Windows 11 + 无 NVIDIA/CUDA（AMD 核显即可）** 的机器上，给 **Claude Code CLI** 加上系统级离线语音输入的一套可复用方法：
+![语音输入演示：在 Claude Code CLI 里按 Alt+Shift 说话，转写文本自动粘贴进输入框](assets/voice-input-demo.gif)
+
+在 **Windows / macOS / Linux** 上，给 **Claude Code CLI** 加上系统级离线语音输入的一套可复用方法——**不只是一份 Windows 无 CUDA 配置**：从电脑环境检测（CUDA / Apple Silicon / 核显 / CPU）、候选模型自动测速与选型（高性能机器优先测 streaming 实时字幕模型，普通机器选 CPU 最优模型）、Handy 安装、快捷键与开机自启配置，到验证到可用为止的完整流程，都可以按 §0 的提示词交给 Claude Code 自动执行；本仓库同时包含**候选工具对比、真实录音实测结果、踩坑记录、可复用脚本与模型测评报告**。
 
 > 全局快捷键说话 → 本地模型离线转写 → 自动 Ctrl+V 粘贴进当前聚焦的输入框（Claude Code CLI 终端提示框）→ 你确认后按回车发送。
 
@@ -336,6 +338,8 @@ icacls D:\path\to\handy.exe | findstr /i "Mandatory"
 README.md                    本文档（方法论文档）
 SKILL.md                     Claude Code Skill：让 agent 按固定流程帮你在新机器上装好/排查
 LICENSE                      MIT
+assets/
+  voice-input-demo.gif       演示：Claude Code CLI 里按 Alt+Shift 说话 → 转写自动粘贴进输入框
 scripts/
   download_model.py          多线程 Range 下载 + SHA256 校验（模型/大文件）
   configure_portable.py      给 Handy 便携版写推荐配置（快捷键/CPU/Qwen3-ASR 模型/always-on 麦克风/自启/隐藏托盘/custom_words）
