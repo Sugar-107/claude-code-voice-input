@@ -8,6 +8,51 @@
 
 ---
 
+## 0. 给 Claude Code 的完整提示词（复制即用）
+
+把下面整段复制到 Claude Code 里（新会话即可），它会**自动检查电脑环境 → 下载安装 Handy → 自动测速挑最佳模型 → 配好 `Alt+Shift` + 开机自启 → 自检到可用为止**：
+
+```text
+你是一个自动化 agent，请帮我在这台电脑上配置「Claude Code CLI 的离线语音输入」。
+参考项目：https://github.com/Sugar-107/claude-code-voice-input
+（先 fetch 该仓库的 README.md、SKILL.md、docs/verification.md、docs/model-evaluation.md，按其中流程和踩坑记录执行。）
+
+目标（按顺序执行，直到全部满足并自检通过才算完成）：
+1. 检查电脑环境：OS（Windows / macOS / Linux）、是否 Windows 11、CPU 型号与核数、内存、磁盘剩余空间、GPU（nvidia-smi 是否存在 / CUDA 版本 / 显存；AMD 核显或 Apple Silicon 也要识别）。
+2. 判断算力档位：
+   - 有 NVIDIA GPU + CUDA、或 Apple Silicon（Metal）、或显存 >= 8GB 的独显 → 高性能档：优先测试并选用 streaming 模型（Handy 中 supports_streaming=true 且支持中文的，如 Voxtral-Mini-4B-Realtime、nemotron-3.5-asr-streaming-0.6b），确认实时字幕可用且速度 >= 1x 实时、中文准确度可接受。
+   - 只有 CPU / 核显 → 高性能档不成立：优先选中文准确且 CPU 速度 >= 3x 实时的模型（默认 Qwen3-ASR-0.6B Q8_0；追求更准可测 Qwen3-ASR-1.7B Q4_K_M；不要选 whisper-large / whisper-medium / Breeze，CPU 上太慢）。
+   - 若高性能档的 streaming 模型实测中文错误明显（如把 GitHub 写成 GTAP、流式输出变英文）或速度 < 1x 实时，则回退到非流式最优模型，并在报告中说明原因。
+3. 安装 Handy：从 GitHub Releases 下载 x64 安装包并校验 SHA256（API assets[].digest）；优先便携版（7-Zip 解包 + 内容为 "Handy Portable Mode" 的 portable 文件），或 winget install cjpais.Handy。
+   - 关键坑：不要放在带 Windows「Low Mandatory Level」完整性标签的目录（用仓库 scripts/check_integrity.ps1 检查，icacls 可见）；如命中则复制到 D:\voice-input\ 或 %LOCALAPPDATA%\Handy\ 再启动。
+4. 下载候选模型到 <Handy>/Data/models/ 并做 SHA256 校验（huggingface.co 不可达时用 hf-mirror.com；仓库 scripts/download_model.py 支持 16 线程 Range + 校验，HEAD 502 会自动兜底）。
+5. 用真实测试音频自动对比模型：用 Windows SAPI（scripts/gen_test_wav.ps1）或 TTS 生成 16kHz mono 16-bit 中文+中英混合 WAV，运行
+   handy.exe --transcribe-file <wav> --model <id> --json --repeat 2
+   记录 best_ms / rtf / bound_backend（CPU 或 Vulkan）与 text 质量，选出最佳模型（中文 + 英文专有名词如 GitHub、Cloud Code、streaming、skill 都要对；CPU 机器上 Qwen3-ASR-0.6B 通常是均衡最优）。
+   - 若 transcribe_accelerator 默认 auto：实测 CPU 与 Vulkan 核显谁快（核显常常更慢，选快的那个；一般设 cpu）。
+6. 写配置（可用仓库 scripts/configure_portable.py 或在 Handy 设置里改）：
+   - bindings.transcribe.current_binding = alt+shift（Handy 不支持「空格+V」这类两个普通键；macOS 上对应 option+shift）
+   - bindings.cancel.current_binding = escape
+   - paste_method = ctrl_v，auto_submit = false（粘贴后不自动回车，由我确认后按 Enter）
+   - selected_language = zh，chinese_script = simplified
+   - custom_words = GitHub, Claude Code, readme, skill, CLI（帮中英混合纠偏）
+   - always_on_microphone = true，lazy_stream_close = true（常驻麦克风，按完键立刻能说）
+   - extra_recording_buffer_ms = 400，model_unload_timeout = never
+   - overlay_style = live
+   - autostart_enabled = true，start_hidden = true，show_tray_icon = true（开机自启并隐藏到托盘）
+7. 启动 Handy（普通用户身份，不要管理员），并验证直到可用：
+   - 日志 Data/logs/handy.log 出现 Registered handy-keys shortcut: transcribe -> ... key: None（alt+shift）
+   - Integrity levels: foreground Level(8192), Handy Some(8192)（不 Blocked）
+   - Microphone mode - always_on: true，按下快捷键后 TranscribeAction::start completed 在几毫秒内
+   - 用模拟按键或 --toggle-transcription 走一遍「录音 → 转写 → 粘贴」，日志出现 Text pasted successfully，且注册表 HKCU\Software\Microsoft\Windows\CurrentVersion\Run 有 Handy 项
+   - 任何一项失败就修复后重测，直到全部通过；最后汇报：环境档位、选定模型与耗时、配置项、验证证据（日志原文）与遗留风险。
+注意：不要动我当前项目里的任何文件；不要上传我的个人路径/密钥；所有模型/脚本放到 Handy 自己的目录。直接开始执行，不要等我确认；遇到不可逆操作（卸载、删除已有安装或覆盖已有配置）再先问我。
+```
+
+> 上面这段提示词已把**方法论、模型选型、核心踩坑、验收标准**都写进去了；agent 执行时可以直接用本仓库的 `scripts/` 脚本。模型实测结论见 [docs/model-evaluation.md](docs/model-evaluation.md)。
+
+---
+
 ## 1. 为什么需要它
 
 Claude Code 自带的 `/voice` 只认 claude.ai 账号，走第三方网关时不可用（提示 voice mode needs a claude.ai account）。
